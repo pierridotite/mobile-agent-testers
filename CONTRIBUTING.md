@@ -45,6 +45,10 @@ Personas are a few lines in [personas.json](personas.json); the run scripts appl
 
 On Android, these are `adb shell settings put` calls (`secure high_text_contrast_enabled`, the `global` animation scales) and the emulator console for the network (`adb emu network speed` and `network delay`). On iOS, check what `xcrun simctl ui` supports in the Xcode of the runner. A color filter is applied to the screenshot itself, in [scripts/color_filter.py](scripts/color_filter.py): Android does not show its own filter in screenshots. Add a test in [tests/test_matrix.py](tests/test_matrix.py) for the new fields.
 
+### Smaller Android screenshots
+
+For direct calls, `python3 scripts/android/screen.py results/<persona> <NN> --downscale 3` saves a smaller image. The default remains `--downscale 2` (half size). Divisor 3 prints the original and saved dimensions and exact X/Y ratios for converting image positions to screen pixels, including when dimensions are not divisible by 3. Printed element centres, saved XML and ECR traces keep original screen pixels.
+
 ### Findings to issues
 
 [scripts/summarize.py](scripts/summarize.py) writes `SUMMARY.md` on your machine, after [scripts/collect.sh](scripts/collect.sh) decrypts the results. [scripts/draft_issues.py](scripts/draft_issues.py) turns those findings into draft GitHub issues with `gh issue create` (dry-run by default; opt-in with `--create --repo OWNER/REPO`). [scripts/notify.py](scripts/notify.py) posts a short version to a Slack or Discord webhook when `SUMMARY_WEBHOOK_URL` is set. It must stay on your machine: the results are private, never upload them from the runner.

@@ -1,5 +1,7 @@
-"""scripts/android/screen.py: element parsing, off-screen/zero-size filtering, and label cleanup."""
+"""scripts/android/screen.py: screenshot sizing, native coordinates, and element parsing."""
+import contextlib
 import importlib.util
+import io
 import os
 import subprocess
 import sys
@@ -7,6 +9,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -85,6 +88,7 @@ class AndroidScreenElements(unittest.TestCase):
         )
 
     @unittest.skipUnless(HAS_PIL, "Pillow is not installed")
+    @unittest.skipIf(os.name == "nt", "POSIX adb stub requires a shell")
     def test_cli_with_stub_adb(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -197,6 +201,113 @@ class AndroidScreenElements(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("Injected", done.stdout)
             self.assertEqual((out_dir / "01.xml").read_text(encoding="utf-8"), "")
+
+
+@unittest.skipUnless(HAS_PIL, "Pillow is not installed")
+class AndroidScreenCapture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.out = self.tmp / "out"
+        self.log = self.tmp / "actions.tsv"
+        env = mock.patch.dict(os.environ, RUNNER_TEMP=str(self.tmp), ECR_ACTION_LOG=str(self.log))
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("COLOR_FILTER", None)
+        adb = mock.patch.object(android_screen, "adb", side_effect=self._adb)
+        self.adb = adb.start()
+        self.addCleanup(adb.stop)
+        self._set_image((1080, 2400))
+
+    def _set_image(self, size):
+        self.image = Image.new("RGB", size, (240, 240, 240))
+        self.image.paste((200, 30, 80), (0, 0, size[0] // 2, size[1] // 2))
+        self.image.paste((20, 130, 220), (size[0] // 2, size[1] // 2, size[0], size[1]))
+        png = io.BytesIO()
+        self.image.save(png, format="PNG")
+        self.png = png.getvalue()
+
+    def _adb(self, *args, raw=False):
+        if args == ("exec-out", "screencap", "-p"):
+            return b"screencap warning\n" + self.png
+        if args == ("exec-out", "cat", "/data/local/tmp/ui.xml"):
+            return SAMPLE_XML
+        if args == ("shell", "wm", "density"):
+            return "Physical density: 420"
+        return b"" if raw else ""
+
+    def _capture(self, flags=()):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            android_screen.main([str(self.out), "01", *flags])
+        return stdout.getvalue().splitlines()
+
+    def test_default_and_explicit_two_preserve_png_bytes_and_header(self):
+        expected = io.BytesIO()
+        self.image.convert("RGB").resize((540, 1200)).save(expected, format="PNG")
+        for flags in ((), ("--downscale", "2")):
+            with self.subTest(flags=flags):
+                lines = self._capture(flags)
+                self.assertEqual(
+                    lines[0],
+                    f"screenshot: {self.out}/01.png (screen 1080x2400; image is half size: multiply positions read on it by 2)",
+                )
+                self.assertEqual((self.out / "01.png").read_bytes(), expected.getvalue())
+
+    def test_downscale_three_resizes_and_reports_exact_axis_ratios(self):
+        for size, saved_size in (((1080, 2400), (360, 800)), ((1081, 2401), (360, 800)),
+                                 ((1440, 3040), (480, 1013))):
+            with self.subTest(size=size):
+                self._set_image(size)
+                lines = self._capture(("--downscale", "3"))
+                with Image.open(self.out / "01.png") as saved:
+                    self.assertEqual(saved.size, saved_size)
+                w, h = size
+                iw, ih = saved_size
+                self.assertEqual(
+                    lines[0],
+                    f"screenshot: {self.out}/01.png (screen {w}x{h}; image {iw}x{ih}; "
+                    f"multiply image positions by x={w}/{iw}, y={h}/{ih})",
+                )
+
+    def test_downscale_three_preserves_native_elements_xml_trace_and_accessibility(self):
+        check = android_screen.a11y.android(ET.fromstring(SAMPLE_XML), 420, 1080, 2400)
+        with mock.patch.object(android_screen.a11y, "android", wraps=android_screen.a11y.android) as a11y:
+            lines = self._capture(("--downscale", "3"))
+        self.assertEqual(lines[1:6], [
+            '- button "Partial Card" centre=(100,800)',
+            '- button "Send Tab 2 of 3" centre=(540,2200)',
+            '- field "" centre=(540,1060)',
+            '- text "Welcome back" centre=(290,160)',
+            '- button "Continue" centre=(540,1880)',
+        ])
+        self.assertIn(check, lines)
+        self.assertEqual(a11y.call_args.args[1:], (420, 1080, 2400))
+        self.assertEqual((self.out / "01.xml").read_text(encoding="utf-8"), SAMPLE_XML)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), f"0\tscreen\t{self.out / '01.xml'}\t1080\t2400\n")
+
+    def test_downscale_three_applies_color_filter_before_resize(self):
+        os.environ["COLOR_FILTER"] = "deuteranopia"
+        self._capture(("--downscale", "3"))
+        with Image.open(self.out / "01.png") as saved:
+            self.assertEqual(saved.size, (360, 800))
+        expected = io.BytesIO()
+        android_screen.color_filter.apply(self.image).resize((360, 800)).save(expected, format="PNG")
+        self.assertEqual((self.out / "01.png").read_bytes(), expected.getvalue())
+
+    def test_invalid_flags_fail_before_adb_or_output_creation(self):
+        for flags in (("--downscale", "0"), ("--downscale", "4"), ("--downscale", "three"),
+                      ("--downscale", "-3"), ("--downscale",), ("--unknown", "3")):
+            with self.subTest(flags=flags):
+                self.adb.reset_mock()
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+                    self._capture(flags)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("error:", stderr.getvalue())
+                self.adb.assert_not_called()
+                self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":
