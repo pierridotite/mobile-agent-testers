@@ -2,9 +2,11 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -67,6 +69,11 @@ class Tools:
             return self.adb(args)
         if args[0] == "git":
             return 0, "5b4d9f2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        if args[0] == "my-fahis":   # `fahis ecr replay`: one replay of one trace, in its own report
+            outcome = self.outcomes.get("open", "pass")
+            Path(args[args.index("--report") + 1]).write_text(json.dumps({"ok": True, "trace": TRACE["id"], "outcome": outcome, "result": {
+                "verdict": "pass", "divergences": [], "durationMs": 9000}}))
+            return 0, f"pass  {TRACE['id']} (fahis, 9000 ms)\nsaid about {TYPED}\n"
         inside = args[0] == "sg"
         if inside and "socket" in args[3]:
             return (0 if self.closed else 1), ""
@@ -91,9 +98,9 @@ class ReplaySet(unittest.TestCase):
         (self.folder / "anna" / "first.trace.json").write_text(json.dumps(TRACE), encoding="utf-8")
         (self.folder / "anna" / "first.params.json").write_text(json.dumps({"TEXT_1": TYPED}), encoding="utf-8")
 
-    def run_it(self, tools, *more):
+    def run_it(self, tools, *more, env=None):
         printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
+        with contextlib.redirect_stdout(printed), mock.patch.dict(os.environ, env or {}):
             code = replay_set.main([str(self.folder), "--persona", "anna", "--ecr", str(self.dir), "--out", str(self.out), *more], run=tools)
         self.assertEqual(code, 0)
         kept = json.loads((self.out / "replays.json").read_text()) if (self.out / "replays.json").exists() else None
@@ -111,6 +118,24 @@ class ReplaySet(unittest.TestCase):
         self.assertFalse(kept["modelKeyPresent"])
         self.assertIn("anna-20261125T120000: 20 of 20 replays give what the trace recorded (20 pass), 1 with the network of the tools closed (pass), median 60 s, "
                       "4 steps, taps 1 by name, 0 by id, 1 by position", printed)
+
+    def test_the_engine_option_reaches_every_replay_and_replays_json_says_which_engine(self):
+        tools = Tools()
+        printed, kept = self.run_it(tools, "--times", "3", "--engine", "fahis", "--platform", "ios", "--target", "sim",
+                                    "--fahis", "my-fahis", env={"SIMULATOR_UDID": "ABCD-1234"})
+        fahis_calls = [args for args in tools.calls if args[0] == "my-fahis"]
+        self.assertEqual(3, len(fahis_calls))
+        for args in fahis_calls:
+            self.assertEqual(["ecr", "replay"], args[3:5])
+            self.assertEqual(["sim", "ios"], [args[args.index("--target") + 1], args[args.index("--platform") + 1]])
+        self.assertFalse([args for args in tools.calls if args[0] == "node"])   # no Explore-Compile-Replay
+        self.assertEqual("fahis", kept["traces"][0]["engine"])
+        self.assertEqual(["pass"] * 3, [r["outcome"] for r in kept["traces"][0]["replays"]])
+        self.assertNotIn("device", json.dumps(kept))   # iOS: no adb
+        self.assertEqual(["ABCD-1234"], [json.loads((self.out / "fahis.config.json").read_text())["targets"]["sim"]["device"]])
+        self.assertNotIn(TYPED, printed)
+        _, again = self.run_it(Tools(), "--times", "1")
+        self.assertEqual("maestro", again["traces"][0]["engine"])
 
     def test_no_typed_text_and_no_secret_reaches_a_public_place(self):
         tools = Tools()

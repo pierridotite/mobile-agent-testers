@@ -194,6 +194,152 @@ class Run(unittest.TestCase):
         self.assertFalse((self.results / "replay.json").exists())
 
 
+FAHIS_BUG = ("bug   tiny-todo-one-tasks (fahis, 9123 ms)\n"
+             "      oracle_failed  step search  oracle counter-singular: WAIT_TIMEOUT (fahis step s11-c2-wait)\n"
+             "      This oracle was recorded as a bug, and the bug is still there. The steps after it did not run.\n"
+             "run: runs/x/run.json\n")
+
+
+class WithFahis(unittest.TestCase):
+    """--engine fahis: a stand-in `fahis` on PATH, like tests/test_build_args.py does for flutter."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.results = self.root / "anna"
+        self.results.mkdir()
+        trace = dict(TRACE, params=[{"name": "TEXT_1", "secret": True}, {"name": "NAME", "secret": False}])
+        (self.results / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+        (self.results / "trace.params.json").write_text(json.dumps({"TEXT_1": TYPED, "NAME": "Anna"}), encoding="utf-8")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "log.json"
+
+    def stand_in(self, printed, code):
+        """A `fahis` that records its argv, its cwd and its environment, prints `printed` and exits `code`."""
+        script = self.bin / "fahis"
+        script.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+                          f"json.dump({{'argv': sys.argv[1:], 'cwd': os.getcwd(), 'env': dict(os.environ)}}, open({str(self.log)!r}, 'w'))\n"
+                          f"sys.stdout.write({printed!r})\nsys.exit({code})\n", encoding="utf-8")
+        script.chmod(0o755)
+
+    def main(self, *more, env=None):
+        environ = {"PATH": f"{self.bin}:{os.environ.get('PATH', '')}", "ANTHROPIC_API_KEY": "k", "CLAUDE_CODE_OAUTH_TOKEN": "t"}
+        environ.update(env or {})
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environ, clear=True), contextlib.redirect_stdout(out):
+            code = replayer.main([str(self.results), "--ecr", "/ecr", "--persona", "anna", "--engine", "fahis", *more])
+        return code, out.getvalue()
+
+    def called(self):
+        return json.loads(self.log.read_text())
+
+    def test_the_default_engine_is_maestro(self):
+        calls = []
+
+        def run(args, cwd, env, timeout):
+            calls.append((args, cwd))
+            return (0, PASS) if args[2] == "replay" else (0, "ok\n")
+        with mock.patch.dict(os.environ, {"PATH": ""}, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            replayer.main([str(self.results), "--ecr", "/ecr"], run=run)
+        self.assertEqual(["validate", "compile", "replay"], [args[2] for args, _ in calls if args[0] == "node"])
+        self.assertTrue(all(args[:2] == ["node", "packages/cli/src/main.ts"] for args, _ in calls if args[0] == "node"))
+        self.assertFalse((self.results / "fahis.config.json").exists())
+
+    def test_the_environment_can_choose_the_default_engine(self):
+        self.assertEqual("fahis", replayer.default_engine({"REPLAY_ENGINE": "fahis"}))
+        self.assertEqual("maestro", replayer.default_engine({"REPLAY_ENGINE": ""}))
+        self.assertEqual("maestro", replayer.default_engine({"REPLAY_ENGINE": "other"}))
+        self.assertEqual("maestro", replayer.default_engine({}))
+
+    def test_fahis_gets_the_exact_command_and_no_model_key(self):
+        self.stand_in(FAHIS_BUG, 0)
+        code, printed = self.main(env={"ANDROID_SERIAL": "emulator-5556"})
+        self.assertEqual(0, code)
+        results = self.results.resolve()
+        seen = self.called()
+        self.assertEqual(["--config", str(results / "fahis.config.json"), "ecr", "replay", str(results / "trace.json"), "--target", "phone",
+                          "--platform", "android", "--out", str(results), "--output", str(results / "fahis-runs"),
+                          "--report", str(results / "replay-fahis.json")], seen["argv"])
+        self.assertEqual(str(results), str(Path(seen["cwd"]).resolve()))
+        self.assertNotIn("ANTHROPIC_API_KEY", seen["env"])
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", seen["env"])
+        self.assertEqual(TYPED, seen["env"]["ECR_PARAM_TEXT_1"])
+        self.assertNotIn(TYPED, printed)
+
+    def test_the_config_names_the_app_the_secret_params_and_the_phone(self):
+        self.stand_in(PASS, 0)
+        self.main("--target", "pixel", env={"ANDROID_SERIAL": "emulator-5556"})
+        config = json.loads((self.results / "fahis.config.json").read_text())
+        self.assertEqual({"schemaVersion": 1, "allowedApps": ["com.example.todo"], "allowedSecretEnv": ["ECR_PARAM_TEXT_1"],
+                          "targets": {"pixel": {"platform": "android", "device": "emulator-5556", "app": "com.example.todo"}}}, config)
+
+    def test_android_uses_emulator_5554_when_no_serial_is_set(self):
+        self.stand_in(PASS, 0)
+        self.main()
+        config = json.loads((self.results / "fahis.config.json").read_text())
+        self.assertEqual("emulator-5554", config["targets"]["phone"]["device"])
+
+    def test_a_known_bug_is_read_from_what_fahis_prints(self):
+        self.stand_in(FAHIS_BUG, 0)
+        self.main()
+        kept = json.loads((self.results / "replay.json").read_text())
+        self.assertEqual(("known_bug", "search", "counter-singular", 9123), (kept["status"], kept["step"], kept["oracle"], kept["ms"]))
+
+    def test_a_refusal_is_not_compiled(self):
+        self.stand_in("error: the trace has no oracle\n", 2)
+        code, printed = self.main()
+        self.assertEqual((0, "replay: not run, the trace did not compile (replay.txt in the results) (Fahis)\n"), (code, printed))
+        self.assertEqual("not_compiled", json.loads((self.results / "replay.json").read_text())["status"])
+
+    def test_ios_needs_the_udid_of_the_simulator(self):
+        self.stand_in(PASS, 0)
+        code, printed = self.main("--platform", "ios")
+        self.assertEqual((0, "replay: could not run (replay.txt in the results) (Fahis)\n"), (code, printed))
+        self.assertEqual("not_run", json.loads((self.results / "replay.json").read_text())["status"])
+        self.assertFalse(self.log.exists())   # fahis never ran
+
+    def test_ios_replays_on_the_simulator_and_does_not_call_adb(self):
+        self.stand_in(PASS, 0)
+        code, printed = self.main("--platform", "ios", env={"SIMULATOR_UDID": "ABCD-1234"})
+        self.assertEqual((0, "replay: pass, 3 steps with no model in 41 s (Fahis)\n"), (code, printed))
+        config = json.loads((self.results / "fahis.config.json").read_text())
+        self.assertEqual({"platform": "ios", "device": "ABCD-1234", "app": "com.example.todo"}, config["targets"]["phone"])
+        self.assertEqual("ios", self.called()["argv"][self.called()["argv"].index("--platform") + 1])
+
+    def test_the_summary_says_which_engine_replayed(self):
+        ids = ["s1", "s2", "s3"]
+        result = replayer.read_result(PASS)
+        self.assertEqual("pass, 3 steps with no model in 41 s", replayer.summary(result, ids))
+        self.assertTrue(replayer.summary(result, ids, engine="fahis").endswith(" (Fahis)"))
+
+    def test_a_timeout_is_a_timeout(self):
+        self.stand_in("", 124)
+        code, printed = self.main()
+        self.assertIn("it took too long", printed)
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / ".github/workflows/agent-testers.yml").read_text(encoding="utf-8")
+
+    def test_replay_engine_is_a_choice_that_defaults_to_maestro(self):
+        import re
+        found = re.search(r"\n      replay_engine:\n(?:        .*\n)+", self.text)
+        self.assertIsNotNone(found)
+        block = found.group(0)
+        self.assertIn("type: choice", block)
+        self.assertIn("options: [maestro, fahis]", block)
+        self.assertIn("default: maestro", block)
+
+    def test_fahis_is_installed_at_a_pinned_version_and_maestro_only_when_not_fahis(self):
+        import re
+        self.assertEqual(2, len(re.findall(r"\n      FAHIS_VERSION: \d+\.\d+\.\d+", self.text)))
+        self.assertEqual(2, self.text.count('npm install -g --silent "@pinsay/fahis@${FAHIS_VERSION}"'))
+        self.assertIn("inputs.replay_engine != 'fahis'", self.text)
+        self.assertIn("REPLAY_ENGINE: ${{ inputs.replay_engine }}", self.text)
+        self.assertIn("--engine fahis --platform ios", self.text)
+
+
 class Tool(unittest.TestCase):
     def test_a_missing_program_is_an_answer_not_a_crash(self):
         code, printed = replayer.run_tool(["no-such-program-anywhere"], None, {"PATH": ""}, 5)

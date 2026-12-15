@@ -74,6 +74,21 @@ The run page gets one line per attempt: where the trace stopped, the step and th
 
 After an exploration, when the repository keeps traces for that persona and app (`traces/<app>/<persona>/`), the run page also says, for each of them, whether the agent reached the screen its last checks name ([scripts/goal_check.py](../scripts/goal_check.py)), with no text of the app.
 
+## Replay with Fahis (opt-in, Android and iOS)
+
+The `replay_engine` input chooses what replays the traces with no model: `maestro` (the default, as above) or [Fahis](https://github.com/pinsay-dev/fahis). Nothing changes while it is `maestro`.
+
+```bash
+gh workflow run agent-testers.yml -f android_personas=malik -f ios_personas=malik \
+  -f replay_traces=traces/demo-app -f replay_engine=fahis
+```
+
+Fahis compiles each trace to a YAML test (`fahis ecr compile`) and replays it with no model (`fahis ecr replay`). It prints the same result line, so the run page reads the same, and it replays on an iOS simulator too: with `replay_engine=fahis` and `replay_traces` set, the iOS job replays the kept traces on the simulator and runs no agent. Both jobs install the version of `@pinsay/fahis` pinned in `FAHIS_VERSION` at the top of the job, which must be the first release that has `fahis ecr`.
+
+Fahis refuses a trace that checks nothing, and a tap stored as a point on the screen: the run page says the trace did not compile, and nothing is replayed. The same flags work on the scripts: `--engine fahis --platform ios` for [scripts/replay_set.py](../scripts/replay_set.py) and [scripts/ecr_replay.py](../scripts/ecr_replay.py), with `$SIMULATOR_UDID` (iOS) or `$ANDROID_SERIAL` (Android) naming the phone. The `repair` input needs Explore-Compile-Replay and is not used with Fahis.
+
+More: https://github.com/pinsay-dev/fahis/blob/main/docs/en/ecr-replay.md
+
 ## What it is today
 
 - **Experimental.** A path of 44 steps on Tiny Todo, the demo app, followed by a script with the tools of an agent, is written as a trace and replays from end to end on an Android 11 emulator with no model: the [Replay check](../.github/workflows/replay-check.yml) workflow, started by hand, free. Two paths of real agents have replayed from end to end so far, with no model: the 37 steps of the map maker ([briefs/map.md](../briefs/map.md)) in 91 s, and the 25 steps of a tester in 72 s. Before them, the path of a tester (72 steps) stopped at step 12, because the trace did not count elements that share a name the way Maestro does, and another one (62 steps) stopped at step 58, on a tap by name. Its trace is encrypted, so the cause is not known for sure. Two things the trace missed that day are now in it: a field the agent empties, and where a tap lands before a field is emptied. The check replays the path as it was once written, to show where each of these stops it. Two paths are not a rate: how often a tester's path replays is not measured yet, and both are shorter than the one that stopped at step 58.

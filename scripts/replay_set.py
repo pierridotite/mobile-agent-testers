@@ -2,6 +2,7 @@
 
 Usage: python3 scripts/replay_set.py <folder> --persona ID --ecr <checkout of explore-compile-replay>
            --out <results dir> [--times 20] [--closed-group noinet] [--apk app.apk]
+           [--engine maestro|fahis] [--fahis COMMAND] [--target NAME] [--platform android|ios]
 
 <folder>/<persona>/*.trace.json are the traces explored on that persona's phone settings.
 The texts typed in NAME.trace.json come from NAME.params.json next to it (test data only, it is
@@ -12,6 +13,10 @@ replay starts from a fresh state when the trace starts with launchApp and clearS
 with no model key and no other secret in its environment. When --closed-group names a group whose
 processes cannot leave this machine, the last replay of each trace runs in that group: the tools
 that compile and replay then reach the phone, and nothing else.
+
+With --engine fahis (opt-in, docs/replay.md) Fahis compiles and replays each trace (`fahis ecr replay`, one
+replay per call, with a fahis.config.json written next to the results); no checkout of Explore-Compile-Replay is needed
+(--ecr may be left out), and iOS works too (--platform ios, $SIMULATOR_UDID). --repair needs Explore-Compile-Replay.
 
 Writes in the results dir:
 - replays.json: every replay of every trace: result, time, the type and the step of a stop, and
@@ -91,9 +96,18 @@ def is_closed(group, run):
     return code == 0
 
 
-def replay_trace(trace_path, ecr, env, out, times, closed_group, run):
+def recorded_as(trace):
+    """'known_bug' when a check of the trace is recorded as a bug (observed: failed), else 'pass'."""
+    def found(node):
+        if isinstance(node, dict):
+            return node.get("observed") == "failed" or any(found(v) for v in node.values())
+        return isinstance(node, list) and any(found(v) for v in node)
+    return "known_bug" if found(trace) else "pass"
+
+
+def replay_trace(trace_path, ecr, env, out, times, closed_group, run, engine="maestro", fahis="fahis", target="phone", platform="android"):
     """Replays one trace. Returns (entry of replays.json, everything printed)."""
-    entry = {"file": str(trace_path), "sha256": sha256(trace_path)}
+    entry = {"file": str(trace_path), "sha256": sha256(trace_path), "engine": engine}
     try:
         trace = json.loads(trace_path.read_text(encoding="utf-8"))
         steps = [step for step in trace["steps"] if isinstance(step, dict)]
@@ -107,31 +121,51 @@ def replay_trace(trace_path, ecr, env, out, times, closed_group, run):
     tools = ecr_replay.tool_env(env, values, out / "replays-debug" / trace_path.stem)
     tools.pop("REPLAY_PARAMS", None)
     printed = []
+    config_path = None
+    if engine == "fahis":
+        config, why = ecr_replay.fahis_config(trace, target, platform, env)
+        if config is None:
+            return dict(entry, status="not_run"), f"{why}\n"
+        config_path = out.resolve() / "fahis.config.json"
+        config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        entry["recorded"] = recorded_as(trace)
 
     def ecr_command(command, *more, limit=120, group=None):
-        args = ["node", ecr_replay.CLI, command, str(trace_path.resolve()), "--adapter", ecr_replay.ADAPTER, *more]
+        if engine == "fahis":   # `command` is only "replay": Fahis compiles the trace itself and refuses one that is not valid
+            args = ecr_replay.fahis_command(fahis, config_path, trace_path.resolve(), out, target, platform)
+            args[-1] = str(Path(more[more.index("--report") + 1]).resolve())
+        else:
+            args = ["node", ecr_replay.CLI, command, str(trace_path.resolve()), "--adapter", ecr_replay.ADAPTER, *more]
         if group:
             args = ["sg", group, "-c", shlex.join(args)]
-        code, output = run(args, str(ecr), tools, limit)
-        printed.append(f"$ ecr {command}{' (network closed)' if group else ''}\n{output}")
+        code, output = run(args, str(out) if engine == "fahis" else str(ecr), tools, limit)
+        printed.append(f"$ {'fahis ecr' if engine == 'fahis' else 'ecr'} {command}{' (network closed)' if group else ''}\n{output}")
         return code
 
-    if ecr_command("validate") != 0:
+    if engine != "fahis" and ecr_command("validate") != 0:
         return dict(entry, status="invalid"), "\n".join(printed)
     app_id = str(first.get("appId", ""))
+    android = engine != "fahis" or platform == "android"
     phone = {name: value for name, value in env.items() if not ecr_replay.SECRET.search(name) and name != "REPLAY_PARAMS"}   # for adb
     replays = []
     # One replay at a time, so that what the phone did can be read after each one (device_state.py)
     for internet, group in [("open", None)] * (times - 1 if closed_group else times) + ([("cut", closed_group)] if closed_group else []):
         report = out / f".{trace_path.stem}.json"
         report.unlink(missing_ok=True)
-        fresh = device_state.fresh_start(run, phone, app_id) if entry["freshState"] else None
-        since = device_state.phone_time(run, phone)   # after the fresh start: the log then shows what the replay itself did
+        fresh = device_state.fresh_start(run, phone, app_id) if entry["freshState"] and android else None
+        since = device_state.phone_time(run, phone) if android else None   # after the fresh start: the log then shows what the replay itself did
         started = time.time()
         code = ecr_command("replay", "--times", "1", "--report", str(report.resolve()), limit=300, group=group)
+        if engine == "fahis" and code == 2:   # Fahis refused the trace: no check, a tap stored as a point...
+            return dict(entry, status="invalid"), "\n".join(printed)
         try:
-            kept = json.loads(report.read_text(encoding="utf-8"))["traces"][0]
-            one = kept["replays"][0]
+            if engine == "fahis":   # the report of `fahis ecr replay`: one replay of one trace
+                done = json.loads(report.read_text(encoding="utf-8"))
+                kept = {}
+                one = {"outcome": done["outcome"], "durationMs": done["result"]["durationMs"], "divergences": done["result"].get("divergences", [])}
+            else:
+                kept = json.loads(report.read_text(encoding="utf-8"))["traces"][0]
+                one = kept["replays"][0]
             report.unlink()
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             kept, one = None, {"outcome": "timeout" if code == 124 else "not_run", "durationMs": round(1000 * (time.time() - started))}
@@ -142,8 +176,9 @@ def replay_trace(trace_path, ecr, env, out, times, closed_group, run):
         stop = (replay["divergences"] or [{}])[0] if isinstance(replay["divergences"], list) else {}
         stop = stop if isinstance(stop, dict) else {}
         step = next((s for s in steps if s.get("id") == stop.get("stepId")), None)
-        replay["device"] = device_state.after_replay(run, phone, since, app_id, look=kept is None or replay["outcome"] != entry.get("recorded"),
-                                                     step=step, divergence=stop, values=values)
+        if android:
+            replay["device"] = device_state.after_replay(run, phone, since, app_id, look=kept is None or replay["outcome"] != entry.get("recorded"),
+                                                         step=step, divergence=stop, values=values)
         if fresh is not None:
             replay["freshStart"] = fresh
         replays.append(replay)
@@ -157,7 +192,7 @@ def line_of(entry):
     """One public line for a trace: counts, a hash, words of the trace format. No text of the app."""
     name = re.sub(r"[^\w.-]", "", str(entry.get("id", ""))) or entry["sha256"][:12]
     if entry["status"] != "replayed":
-        return f"{name}: " + {"invalid": "not replayed, Explore-Compile-Replay does not accept the trace",
+        return f"{name}: " + {"invalid": f"not replayed, {'Fahis' if entry.get('engine') == 'fahis' else 'Explore-Compile-Replay'} does not accept the trace",
                               "timeout": "stopped, it took too long", "not_run": "could not run"}[entry["status"]] + " (replays.txt in the results)"
     replays = entry["replays"]
     counts = ", ".join(f"{sum(1 for r in replays if r['outcome'] == outcome)} {label}" for outcome, label in LABEL.items()
@@ -234,14 +269,21 @@ def main(argv=None, run=ecr_replay.run_tool):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("folder")
     parser.add_argument("--persona", required=True)
-    parser.add_argument("--ecr", required=True)
+    parser.add_argument("--ecr", default="", help="checkout of explore-compile-replay (not needed with --engine fahis)")
     parser.add_argument("--out", required=True)
     parser.add_argument("--times", type=int, default=20)
     parser.add_argument("--closed-group", default="")
     parser.add_argument("--apk", default="")
     parser.add_argument("--repair", type=int, default=0,
                         help="at most this many proposals of an agent for a trace that did not replay as recorded (scripts/repair.py)")
+    parser.add_argument("--engine", choices=ecr_replay.ENGINES, default=ecr_replay.default_engine(os.environ),
+                        help="maestro (default) or fahis; $REPLAY_ENGINE sets the default")
+    parser.add_argument("--fahis", default="fahis", help="the Fahis command")
+    parser.add_argument("--target", default="phone", help="name of the Fahis target")
+    parser.add_argument("--platform", choices=("android", "ios"), default="android")
     args = parser.parse_args(argv)
+    if args.engine == "maestro" and not args.ecr:
+        parser.error("the following arguments are required: --ecr")
 
     persona = re.sub(r"[^\w.-]", "", args.persona)
     out = Path(args.out)
@@ -255,7 +297,7 @@ def main(argv=None, run=ecr_replay.run_tool):
     closed_group = args.closed_group if times > 1 and is_closed(args.closed_group, run) else ""
     if args.closed_group and times > 1 and not closed_group:
         print("replays: the network could not be closed around the tools, every replay runs with it open")
-    code, commit = run(["git", "rev-parse", "HEAD"], args.ecr, env, 30)
+    code, commit = run(["git", "rev-parse", "HEAD"], args.ecr, env, 30) if args.engine == "maestro" else (1, "")
     result = {"schema": SCHEMA, "persona": persona, "times": times,
               "app": {key: value for key, value in (("id", env.get("APP_ID")), ("source", env.get("APP_SOURCE")), ("ref", env.get("APP_REF")),
                                                     ("commit", env.get("APP_COMMIT")), ("patch", env.get("APP_PATCH"))) if value},
@@ -267,15 +309,18 @@ def main(argv=None, run=ecr_replay.run_tool):
     printed, private_repairs = [], []
     for trace_path in traces:
         try:
-            entry, said = replay_trace(trace_path, Path(args.ecr), env, out, times, closed_group, run)
+            entry, said = replay_trace(trace_path, Path(args.ecr), env, out, times, closed_group, run,
+                                       args.engine, args.fahis, args.target, args.platform)
         except (OSError, ValueError, AttributeError, TypeError) as error:
-            entry, said = {"file": str(trace_path), "sha256": sha256(trace_path), "status": "not_run"}, f"{type(error).__name__}: {error}\n"
+            entry, said = {"file": str(trace_path), "sha256": sha256(trace_path), "engine": args.engine, "status": "not_run"}, f"{type(error).__name__}: {error}\n"
         result["traces"].append(entry)
         printed.append(said)
         print(f"replays: {line_of(entry)}")
         for detail in details_of(entry):
             print(f"replays:   {detail}")
-        if args.repair > 0 and entry.get("status") == "replayed" and any(r["outcome"] != entry.get("recorded") for r in entry["replays"]):
+        if args.repair > 0 and args.engine == "fahis":
+            print("repairs: not available with Fahis, the agent's proposals are checked by Explore-Compile-Replay")
+        if args.repair > 0 and args.engine == "maestro" and entry.get("status") == "replayed" and any(r["outcome"] != entry.get("recorded") for r in entry["replays"]):
             try:
                 public, private, said = repair_one(trace_path, Path(args.ecr), env, out, min(args.repair, 3), run)
             except (OSError, ValueError, AttributeError, TypeError, KeyError) as error:

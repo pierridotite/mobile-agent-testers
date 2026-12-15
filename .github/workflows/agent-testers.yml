@@ -85,6 +85,11 @@ on:
         description: "With replay_traces: replays of each trace, the last one with the network of the tools closed"
         type: number
         default: 20
+      replay_engine:
+        description: "Replays with no model: Maestro (Android) or Fahis (Android and iOS, opt-in)"
+        type: choice
+        options: [maestro, fahis]
+        default: maestro
       repair:
         description: "With replay_traces, uses your model credit: when a trace does not replay as recorded, at most this many proposals of the agent for the step, each checked by ecr repair (docs/replay.md). Add ', public' to print the proposals (open-source apps only)"
         default: ""
@@ -247,6 +252,10 @@ jobs:
     needs: [plan, build-android]
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # Used when replay_engine is fahis. 0.1.9 is the first release of @pinsay/fahis that has `fahis ecr`;
+      # any later release works too.
+      FAHIS_VERSION: 0.1.9
     strategy:
       fail-fast: false
       max-parallel: 10   # model usage: see "Costs and limits" in the README
@@ -307,12 +316,15 @@ jobs:
         uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Maestro (replay_path, replay_traces)
-        if: inputs.replay_path || inputs.replay_traces != ''
+        if: (inputs.replay_path || inputs.replay_traces != '') && inputs.replay_engine != 'fahis'
         env: { MAESTRO_VERSION: 2.12.1 }
         run: |
           npm install -g --silent pnpm@10 && (cd .ecr && pnpm install --frozen-lockfile --silent)
           curl -fsSL "https://get.maestro.mobile.dev" | bash >/dev/null
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Fahis (replay_engine fahis)
+        if: (inputs.replay_path || inputs.replay_traces != '') && inputs.replay_engine == 'fahis'
+        run: npm install -g --silent "@pinsay/fahis@${FAHIS_VERSION}"
       # The last replay of each trace runs in this group: its processes reach the phone
       # through the loopback, and nothing else (scripts/replay_set.py checks it first).
       - name: A group with no internet (replay_traces)
@@ -347,6 +359,7 @@ jobs:
           MAP: ${{ inputs.map }}
           REPLAY_TRACES: ${{ inputs.replay_traces }}
           REPLAY_TIMES: ${{ inputs.replay_times }}
+          REPLAY_ENGINE: ${{ inputs.replay_engine }}   # scripts/ecr_replay.py and scripts/replay_set.py read it as their --engine
           REPAIR: ${{ inputs.repair }}
           REPLAY_CLOSED_GROUP: ${{ inputs.replay_traces != '' && 'noinet' || '' }}
           REPLAY_PARAMS: ${{ inputs.replay_traces != '' && secrets.REPLAY_PARAMS || '' }}
@@ -384,6 +397,8 @@ jobs:
     needs: [plan, build-ios]
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      FAHIS_VERSION: 0.1.9   # same pin as the android job: the first release with `fahis ecr`
     strategy:
       fail-fast: false
       max-parallel: 5   # free plan: 5 macOS jobs at once
@@ -452,7 +467,33 @@ jobs:
           GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN || github.token }}
         run: bash scripts/bug_report.sh
 
+      # Optional, opt-in: replay_traces with replay_engine fahis replays the traces kept for this persona on
+      # the simulator with no model, and no agent runs (scripts/replay_set.py, docs/replay.md)
+      - name: Fahis (replay_engine fahis, replay_traces)
+        if: inputs.replay_engine == 'fahis' && inputs.replay_traces != ''
+        run: npm install -g --silent "@pinsay/fahis@${FAHIS_VERSION}"
+      - name: Install the app (replay_engine fahis, replay_traces)
+        if: inputs.replay_engine == 'fahis' && inputs.replay_traces != ''
+        run: xcrun simctl install "$UDID" "$(find app -maxdepth 2 -name '*.app' -type d | head -1)"
+      - name: Replays with Fahis (replay_traces)
+        if: inputs.replay_engine == 'fahis' && inputs.replay_traces != ''
+        env:
+          PERSONA: ${{ matrix.persona }}
+          REPLAY_TRACES: ${{ inputs.replay_traces }}
+          REPLAY_TIMES: ${{ inputs.replay_times }}
+          REPLAY_PARAMS: ${{ secrets.REPLAY_PARAMS }}
+          APP_ID: ${{ inputs.app_id }}
+          SIMULATOR_UDID: ${{ env.UDID }}
+        run: |
+          python3 scripts/replay_set.py "$REPLAY_TRACES" --persona "$PERSONA" --out "results/$PERSONA" \
+            --times "${REPLAY_TIMES:-20}" --engine fahis --platform ios || true   # never fails the run
+      - name: Replays, public (replay_traces)
+        if: always() && inputs.replay_engine == 'fahis' && inputs.replay_traces != ''
+        uses: actions/upload-artifact@v4
+        with: { name: "replays-ios-${{ matrix.persona }}", path: "results/${{ matrix.persona }}/replays.json", if-no-files-found: ignore, retention-days: 90 }
+
       - name: Agent
+        if: inputs.replay_engine != 'fahis' || inputs.replay_traces == ''
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

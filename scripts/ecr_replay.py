@@ -1,12 +1,14 @@
 """Replays the path an agent just took, on the same phone, with no model.
 
 Usage: python3 scripts/ecr_replay.py <results dir of one persona> --ecr <checkout of explore-compile-replay>
-           [--persona ID] [--timeout seconds]
+           [--persona ID] [--timeout seconds] [--engine maestro|fahis] [--fahis COMMAND] [--target NAME] [--platform android|ios]
 
 Reads trace.json and trace.params.json (scripts/ecr_trace.py), compiles the trace to a
 Maestro flow with Explore-Compile-Replay (https://github.com/pierridotite/explore-compile-replay)
-and replays it with Maestro. Writes in the results dir:
-- <trace id>.flow.yaml: the compiled flow
+and replays it with Maestro. With --engine fahis (opt-in) the replay is done by Fahis instead
+(docs/replay.md, "Replay with Fahis"): `fahis ecr replay`, which needs no checkout of Explore-Compile-Replay,
+prints the same result line and also replays on iOS. Writes in the results dir:
+- <trace id>.flow.yaml: the compiled flow (with Fahis: <trace id>.fahis.yaml and fahis.config.json)
 - replay.json: the result: status, the step where it stopped and why, the time
 - replay.txt: everything the tools printed
 - replay-debug/: what Maestro kept (its record of each command, a screenshot when one fails)
@@ -33,7 +35,13 @@ CLI = "packages/cli/src/main.ts"
 SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSPHRASE|PASSWORD|^ANTHROPIC_|^CLAUDE_|^LLM_", re.I)
 HEAD = re.compile(r"^(pass|bug|fixed|FAIL)\s+\S+ \(\S+, (\d+) ms\)")
 DIVERGENCE = re.compile(r"^\s{6}([a-z_]+)(?:  step ([^\s:]+))?(?:  oracle ([^\s:]+))?(?::|$)")
+ENGINES = ("maestro", "fahis")
 STATUS = {"pass": "pass", "bug": "known_bug", "fixed": "fixed", "FAIL": "fail"}
+
+
+def default_engine(env):
+    """$REPLAY_ENGINE (set by the workflow's replay_engine input), else maestro."""
+    return env.get("REPLAY_ENGINE") if env.get("REPLAY_ENGINE") in ENGINES else "maestro"
 
 
 def tool_env(env, values, debug_dir):
@@ -43,6 +51,29 @@ def tool_env(env, values, debug_dir):
     clean["ECR_MAESTRO_DEBUG"] = str(debug_dir)
     clean["MAESTRO_CLI_NO_ANALYTICS"] = "1"
     return clean
+
+
+def fahis_config(trace, target, platform, env):
+    """(config of Fahis for one trace, None) or (None, why not): the app of the first launchApp, the secret params, one target."""
+    steps = [step for step in trace.get("steps", []) if isinstance(step, dict)]
+    first = (steps[0].get("action") or {}) if steps else {}
+    app_id = str(first.get("appId", "")) if first.get("kind") == "launchApp" else ""
+    if platform == "ios":
+        device = env.get("SIMULATOR_UDID", "")
+        if not device:
+            return None, "SIMULATOR_UDID is not set"
+    else:
+        device = env.get("ANDROID_SERIAL") or "emulator-5554"
+    secrets = [f"ECR_PARAM_{p['name']}" for p in trace.get("params", []) if isinstance(p, dict) and p.get("secret") is True and "name" in p]
+    return {"schemaVersion": 1, "allowedApps": [app_id] if app_id else [], "allowedSecretEnv": secrets,
+            "targets": {target: {"platform": platform, "device": device, "app": app_id}}}, None
+
+
+def fahis_command(fahis, config, trace_path, results, target, platform):
+    """The command that compiles a trace and replays it with Fahis, with no model."""
+    results = results.resolve()
+    return [fahis, "--config", str(config), "ecr", "replay", str(trace_path), "--target", target, "--platform", platform,
+            "--out", str(results), "--output", str(results / "fahis-runs"), "--report", str(results / "replay-fahis.json")]
 
 
 def read_result(output):
@@ -74,8 +105,13 @@ def kind_of(step):
     return f"{action['kind']} by {how}" + (", one of several" if "index" in target else "")
 
 
-def summary(result, step_ids, steps=()):
+def summary(result, step_ids, steps=(), engine="maestro"):
     """One public line: a status and counts. Step numbers, kinds and reasons are words of the trace format, not texts."""
+    line = _summary(result, step_ids, steps)
+    return line + " (Fahis)" if engine == "fahis" else line
+
+
+def _summary(result, step_ids, steps):
     total = len(step_ids)
     status = result["status"]
     if status in ("no_trace", "invalid", "not_compiled", "not_run", "timeout"):
@@ -115,7 +151,42 @@ def run_tool(args, cwd, env, timeout):
         return 127, f"{args[0]}: {error}\n"
 
 
-def replay(results, ecr, env, timeout=1200, run=run_tool):
+def replay_fahis(results, trace, steps, env, timeout, run, fahis, target, platform, tools, values):
+    """Fahis compiles results/trace.json and replays it (`fahis ecr replay`). Returns (result, steps, everything printed)."""
+    config, why = fahis_config(trace, target, platform, env)
+    if config is None:
+        return {"status": "not_run"}, steps, f"{why}\n"
+    config_path = results.resolve() / "fahis.config.json"
+    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    app_id = config["targets"][target]["app"]
+    phone = {name: value for name, value in env.items() if not SECRET.search(name) and name != "REPLAY_PARAMS"}   # for adb
+    first = (steps[0].get("action") or {}) if steps else {}
+    android = platform == "android"
+    fresh = device_state.fresh_start(run, phone, app_id) if android and first.get("kind") == "launchApp" and first.get("clearState") is True else None
+    since = device_state.phone_time(run, phone) if android else None
+    started = time.time()
+    args = fahis_command(fahis, config_path, (results / "trace.json").resolve(), results, target, platform)
+    code, output = run(args, str(results), tools, timeout)
+    printed = f"$ fahis ecr replay\n{output}"
+    result = read_result(output)
+    if code == 124:
+        result = {"status": "timeout", "ms": round(1000 * (time.time() - started))}
+    elif code == 2:
+        result = {"status": "not_compiled"}   # Fahis refused the trace: no check, a tap stored as a point...
+    elif result is None:
+        result = {"status": "not_run"}
+    if android:
+        step = next((s for s in steps if s.get("id") == result.get("step")), None)
+        device = device_state.after_replay(run, phone, since, app_id, look=result["status"] in ("fail", "timeout", "not_run"),
+                                           step=step, divergence={"stepId": result.get("step"), "oracleId": result.get("oracle")}, values=values)
+        if device:
+            result["device"] = device
+    if fresh is not None:
+        result["freshStart"] = fresh
+    return result, steps, printed
+
+
+def replay(results, ecr, env, timeout=1200, run=run_tool, engine="maestro", fahis="fahis", target="phone", platform="android"):
     """Validates, compiles and replays results/trace.json. Returns (result, steps of the trace, everything printed)."""
     trace_path = results / "trace.json"
     if not trace_path.exists():
@@ -127,6 +198,8 @@ def replay(results, ecr, env, timeout=1200, run=run_tool):
     except (OSError, ValueError):
         values = {}
     tools = tool_env(env, values, results / "replay-debug")
+    if engine == "fahis":
+        return replay_fahis(results, trace, steps, env, timeout, run, fahis, target, platform, tools, values)
     printed = []
 
     def ecr_command(command, *more, limit=120):
@@ -167,18 +240,26 @@ def replay(results, ecr, env, timeout=1200, run=run_tool):
 def main(argv=None, run=run_tool):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("results")
-    parser.add_argument("--ecr", required=True)
+    parser.add_argument("--ecr", default="", help="checkout of explore-compile-replay (not needed with --engine fahis)")
     parser.add_argument("--persona", default="")
     parser.add_argument("--timeout", type=int, default=1200)
+    parser.add_argument("--engine", choices=ENGINES, default=default_engine(os.environ),
+                        help="maestro (default) or fahis; $REPLAY_ENGINE sets the default")
+    parser.add_argument("--fahis", default="fahis", help="the Fahis command")
+    parser.add_argument("--target", default="phone", help="name of the Fahis target")
+    parser.add_argument("--platform", choices=("android", "ios"), default="android")
     args = parser.parse_args(argv)
+    if args.engine == "maestro" and not args.ecr:
+        parser.error("the following arguments are required: --ecr")
 
     results = Path(args.results)
     try:
-        result, steps, printed = replay(results, Path(args.ecr), dict(os.environ), args.timeout, run)
+        result, steps, printed = replay(results, Path(args.ecr), dict(os.environ), args.timeout, run,
+                                        args.engine, args.fahis, args.target, args.platform)
     except (OSError, ValueError, AttributeError) as error:
         result, steps, printed = {"status": "not_run"}, [], f"{type(error).__name__}: {error}\n"
     step_ids = [step.get("id") for step in steps]
-    line = summary(result, step_ids, steps)
+    line = summary(result, step_ids, steps, args.engine)
     if result.get("device") and result["status"] in ("fail", "timeout", "not_run"):
         line += f"; {device_state.words(result['device'])}"
     if result["status"] != "no_trace":
