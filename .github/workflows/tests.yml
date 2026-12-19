@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "${{ matrix.python }}" }
+      - name: Pillow for screenshot tests
+        run: python3 -m pip install -q pillow
       - name: Unit tests (accessibility check, persona matrix, personas, summary, encrypted results)
         run: python3 -m unittest discover -s tests -v
       - name: Every Python script compiles
