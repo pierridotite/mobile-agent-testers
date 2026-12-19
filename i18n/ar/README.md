@@ -15,7 +15,7 @@
 
 **[أمثلة](docs/examples.md)** · **[عرض تجريبي للوحة التحكم](https://pierridotite.github.io/mobile-agent-testers/)** · **[مقارنة](../../docs/compare.md)** · **[الأسئلة الشائعة](docs/faq.md)** · **[الشخصيات](../../personas.json)** · **[المساهمة](../../CONTRIBUTING.md)**
 
-<sub>[English](../../README.md) · [简体中文](../zh-CN/README.md) · [日本語](../ja/README.md) · [Español](../es/README.md) · [Português](../pt-BR/README.md) · [Tiếng Việt](../vi/README.md) · [Türkçe](../tr/README.md) · [Deutsch](../de/README.md) · [हिन्दी](../hi/README.md) · [한국어](../ko/README.md) · العربية · [Русский](../ru/README.md) · [Bahasa Indonesia](../id/README.md) · [Italiano](../it/README.md) · [Svenska](../sv/README.md) · [Polski](../pl/README.md)</sub>
+<sub>[English](../../README.md) · [简体中文](../zh-CN/README.md) · [日本語](../ja/README.md) · [Español](../es/README.md) · [Português](../pt-BR/README.md) · [Tiếng Việt](../vi/README.md) · [Türkçe](../tr/README.md) · [Deutsch](../de/README.md) · [हिन्दी](../hi/README.md) · [한국어](../ko/README.md) · العربية · [Русский](../ru/README.md) · [Bahasa Indonesia](../id/README.md) · [Italiano](../it/README.md) · [Svenska](../sv/README.md) · [Polski](../pl/README.md) · [Shqip](../sq/README.md)</sub>
 
 <sub>جزء من أدوات اختبار الوكلاء المبنية على ECR: **mobile-agent-testers** · [web-agent-testers](https://github.com/pierridotite/web-agent-testers) · [Explore-Compile-Replay](https://github.com/pierridotite/explore-compile-replay) · [الصفحة الرئيسية](https://pierridotite.github.io/explore-compile-replay/)</sub>
 
