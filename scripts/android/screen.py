@@ -1,10 +1,10 @@
 """Screenshot of the emulator + list of visible elements.
-Usage: python3 scripts/android/screen.py <dir> <NN>
-Saves <dir>/<NN>.png at HALF size (cheaper to read) and prints each element
-with its centre in REAL screen pixels, ready for `adb shell input tap X Y`.
+Usage: python3 scripts/android/screen.py <dir> <NN> [--downscale {2,3}]
+Saves <dir>/<NN>.png at HALF size by default (cheaper to read), or smaller with --downscale 3.
+Prints each element with its centre in REAL screen pixels, ready for `adb shell input tap X Y`.
 Also prints crashes logged since the previous call, and an accessibility check
 (controls with no name, touch targets under 48 dp) when the screen fails it."""
-import io, os, re, subprocess, sys
+import argparse, io, os, re, subprocess, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -51,17 +51,27 @@ def elements(root, w, h):
 
 
 def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dir")
+    parser.add_argument("nn")
+    parser.add_argument("--downscale", type=int, choices=(2, 3), default=2)
+    args = parser.parse_args(argv)
+
     from PIL import Image
 
-    args = sys.argv[1:] if argv is None else argv
-    out, nn = Path(args[0]), args[1]
+    out, nn = Path(args.dir), args.nn
     out.mkdir(parents=True, exist_ok=True)
     png = adb("exec-out", "screencap", "-p", raw=True)
     png = png[png.find(b"\x89PNG"):] if b"\x89PNG" in png else png  # foldables print a warning first
     img = color_filter.apply(Image.open(io.BytesIO(png)).convert("RGB"))
     w, h = img.size
-    img.resize((w // 2, h // 2)).save(out / f"{nn}.png")
-    print(f"screenshot: {out}/{nn}.png (screen {w}x{h}; image is half size: multiply positions read on it by 2)")
+    iw, ih = w // args.downscale, h // args.downscale
+    img.resize((iw, ih)).save(out / f"{nn}.png")
+    if args.downscale == 2:
+        print(f"screenshot: {out}/{nn}.png (screen {w}x{h}; image is half size: multiply positions read on it by 2)")
+    else:
+        print(f"screenshot: {out}/{nn}.png (screen {w}x{h}; image {iw}x{ih}; "
+              f"multiply image positions by x={w}/{iw}, y={h}/{ih})")
     # Out of the shared storage: the app could show it in a file picker, and a path that picks it would not replay
     adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml")
     xml = adb("exec-out", "cat", "/data/local/tmp/ui.xml")
