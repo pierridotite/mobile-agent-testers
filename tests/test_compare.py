@@ -95,10 +95,10 @@ class Compare(unittest.TestCase):
 
     def test_command_line_with_names(self):
         out = subprocess.run([sys.executable, str(ROOT / "scripts/compare.py"), str(self.a), str(self.b),
-                              "main", "new-onboarding"], capture_output=True, text=True)
+                              "main", "新版本"], capture_output=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertTrue(out.stdout.startswith("# main vs new-onboarding\n"))
-        self.assertIn("| Score main | Score new-onboarding |", out.stdout)
+        self.assertTrue(out.stdout.startswith("# main vs 新版本\n"))
+        self.assertIn("| Score main | Score 新版本 |", out.stdout)
 
     def test_command_line_writes_utf8_whatever_the_console_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
