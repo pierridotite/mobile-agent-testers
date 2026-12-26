@@ -59,22 +59,33 @@ def last_look(app_id):
         return []
 
 
+def _state(note):
+    s = note.get("state") if isinstance(note, dict) else None
+    return s if isinstance(s, str) and s else None
+
+
 def broken_traces(results):
     """(kept traces replayed, those that gave what they recorded in none of their replays)."""
+    path = results / "replays.json"
     try:
-        traces = json.loads((results / "replays.json").read_text(encoding="utf-8"))["traces"]
+        if path.is_symlink():
+            return 0, 0
+        traces = json.loads(path.read_text(encoding="utf-8"))["traces"]
     except (OSError, ValueError, KeyError, TypeError):
         return 0, 0
     judged = broken = 0
     for trace in traces if isinstance(traces, list) else []:
         if not isinstance(trace, dict):
             continue
+        recorded = trace.get("recorded")
+        if not isinstance(recorded, str) or not recorded or recorded in NOT_A_RESULT:
+            continue
         replays = trace.get("replays")
         outcomes = [r.get("outcome") for r in replays if isinstance(r, dict)] if isinstance(replays, list) else []
         outcomes = [o for o in outcomes if o not in NOT_A_RESULT]
         if outcomes:
             judged += 1
-            broken += trace.get("recorded") not in outcomes
+            broken += recorded not in outcomes
     return judged, broken
 
 
@@ -87,12 +98,13 @@ def has_report(results):
 
 
 def ended(status, notes, stopped, report):
-    unread = sum(1 for n in notes if not n.get("state"))
+    states = [_state(n) for n in notes]
+    unread = sum(1 for s in states if not s)
     if status in agent_status.PROBLEMS and status != "max_budget":
         return "model api"
     if not notes or 2 * unread >= len(notes):
         return "no screen"
-    if len(notes) >= 4 and len({n["state"] for n in notes if n.get("state")}) == 1:
+    if len(notes) >= 4 and len({s for s in states if s}) == 1:
         return "stuck"
     if stopped:
         return "looped"
@@ -104,15 +116,20 @@ def ended(status, notes, stopped, report):
 
 
 def build(results, persona, platform, notes, status, details, late=()):
-    states = [n.get("state") for n in notes]
+    states = [_state(n) for n in notes]
     since, longest = progress.longest_without_new(states)
     most = progress.limit()
     problems, seen = [], set()
     for n in notes + [{"nn": None, "problems": list(late)}]:
         for p in n.get("problems") if isinstance(n.get("problems"), list) else []:
-            if isinstance(p, dict) and p.get("id") not in seen:   # one crash stays in the log of several looks
-                seen.add(p.get("id"))
-                problems.append({"kind": p.get("kind"), "screen": n.get("nn")})
+            if not isinstance(p, dict):
+                continue
+            pid = p.get("id")
+            if isinstance(pid, (str, int)) and not isinstance(pid, bool) and pid != "":
+                if pid in seen:   # one crash stays in the log of several looks
+                    continue
+                seen.add(pid)
+            problems.append({"kind": p.get("kind"), "screen": n.get("nn")})
     judged, broken = broken_traces(results)
     facts = {"schema": SCHEMA, "persona": persona, "platform": platform,
              "agent": {"ended": ended(status, notes, bool(most) and since >= most, has_report(results)) if status else None,
@@ -177,7 +194,8 @@ def main(argv=None):
     status, details = agent_status.classify(args.agent_output, args.agent_errors) if args.agent_output else (None, {})
     late = last_look(args.app_id) if args.platform == "android" and args.agent_output else []
     if args.robot_notes and args.robot_notes != log:
-        late += [p for n in progress.read(args.robot_notes) for p in n.get("problems") or []]
+        late += [p for n in progress.read(args.robot_notes)
+                 for p in (n.get("problems") if isinstance(n.get("problems"), list) else [])]
     persona = re.sub(r"[^\w.-]", "", args.persona)
     facts = build(results, persona, args.platform, notes, status, details, late)
     ecr_trace._write_text_atomic(results / "facts.json", json.dumps(facts, indent=2) + "\n")

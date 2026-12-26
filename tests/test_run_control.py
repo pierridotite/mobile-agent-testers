@@ -102,6 +102,17 @@ class Loops(Folder):
         self.assertEqual([p["kind"] for p in progress.android_problems(f"E ActivityManager: ANR in {APP} (x)", APP)], ["not_responding"])
         self.assertEqual(progress.android_problems(JAVA_CRASH, ""), [])
 
+    def test_ignores_unhashable_states_and_symlinked_progress_log(self):
+        self.assertEqual(progress.longest_without_new(["a", ["bad"], {"x": 1}, 42, "a", "b"]), (0, 1))
+        real = self.dir / "real.jsonl"
+        real.write_text(json.dumps({"nn": "01", "state": "a"}) + "\n", encoding="utf-8")
+        link = self.dir / "link.jsonl"
+        link.symlink_to(real)
+        self.assertEqual(progress.read(link), [])
+        self.env(PROGRESS_LOG=str(link), LOOP_LIMIT="1")
+        self.assertIsNone(progress.note("02", ["a"]))
+        self.assertEqual(real.read_text(encoding="utf-8").splitlines(), [json.dumps({"nn": "01", "state": "a"})])
+
 
 class Budget(Folder):
     def args(self, **env):
@@ -187,8 +198,42 @@ class Facts(Folder):
         def trace(recorded, *outcomes):
             return {"recorded": recorded, "replays": [{"outcome": o} for o in outcomes]}
         (self.results / "replays.json").write_text(json.dumps({"traces": [
-            trace("pass", "pass", "fail"), trace("pass", "fail", "timeout"), trace("fail", "fail"), trace("pass", "timeout", "not_run"), 3]}), encoding="utf-8")
+            trace("pass", "pass", "fail"), trace("pass", "fail", "timeout"), trace("fail", "fail"),
+            trace("pass", "timeout", "not_run"), trace(None, "pass"), trace("", "pass"), 3]}), encoding="utf-8")
         self.assertEqual(run_facts.broken_traces(self.results), (3, 1))
+
+    def test_broken_traces_refuses_symlinked_replays(self):
+        outside = self.dir / "outside-replays.json"
+        outside.write_text(json.dumps({"traces": [{"recorded": "pass", "replays": [{"outcome": "fail"}]}]}), encoding="utf-8")
+        (self.results / "replays.json").symlink_to(outside)
+        self.assertEqual(run_facts.broken_traces(self.results), (0, 0))
+
+    def test_malformed_progress_and_robot_notes_never_crash_facts(self):
+        notes = [
+            {"nn": "01", "state": ["bad"], "problems": [{"kind": "crash", "id": {"nested": 1}}]},
+            {"nn": "02", "state": "a", "problems": [{"kind": "crash"}]},
+            {"nn": "03", "state": "b", "problems": [{"kind": "not_responding"}]},
+        ]
+        robot = self.dir / "robot.jsonl"
+        robot.write_text(
+            json.dumps({"nn": "01", "problems": 123}) + "\n"
+            + json.dumps({"nn": "02", "problems": "not-a-list"}) + "\n"
+            + json.dumps({"nn": "03", "problems": [{"kind": "crash", "id": "robot-1"}]}) + "\n",
+            encoding="utf-8",
+        )
+        self.log.write_text("".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8")
+        output = self.dir / "agent-output.json"
+        output.write_text(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 3, "total_cost_usd": 0.1}), encoding="utf-8")
+        (self.results / "findings.json").write_text("{}", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_facts.main([str(self.results), "--persona", "anna", "--platform", "ios", "--app-id", APP,
+                                   "--agent-output", str(output), "--robot-notes", str(robot)])
+        self.assertEqual(code, 0)
+        facts = json.loads((self.results / "facts.json").read_text(encoding="utf-8"))
+        self.assertEqual(facts["screens"]["distinct"], 2)
+        self.assertEqual(facts["screens"]["unread"], 1)
+        self.assertEqual(facts["app"]["crashes"], 3)
+        self.assertEqual(facts["app"]["notResponding"], 1)
 
     def test_words_of_fail_on(self):
         self.assertEqual(run_facts.policy(" Crash,replay agent "), (["crash", "replay", "agent"], []))

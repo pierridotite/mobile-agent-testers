@@ -36,6 +36,8 @@ def read(path):
     """The notes of a run, oldest first. A line that is not a note is left out."""
     notes = []
     try:
+        if not path or os.path.islink(path):
+            return notes
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
@@ -58,7 +60,7 @@ def longest_without_new(states):
     """(screenshots since the last new state, the longest such stretch). An unreadable screen counts for neither."""
     seen, now, longest = set(), 0, 0
     for state in states:
-        if not state:
+        if not isinstance(state, str) or not state:
             continue
         now = now + 1 if state in seen else 0
         seen.add(state)
@@ -92,7 +94,7 @@ def note(nn, parts, texts=(), check=None, problems=()):
     """Notes one screenshot. parts: what makes its state, empty when the screen could not be read.
     Returns the warning to print halfway to the limit, else None. Never raises."""
     path = os.environ.get("PROGRESS_LOG")
-    if not path:
+    if not path or os.path.islink(path):
         return None
     try:
         entry = {"nn": str(nn), "at": int(time.time()), "state": state_of(parts) if parts else None}
