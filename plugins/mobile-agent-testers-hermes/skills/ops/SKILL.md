@@ -19,7 +19,7 @@ metadata:
 - Running or debugging **pierridotite/mobile-agent-testers** (the persona-driven
   GitHub-Actions testers; setup itself is covered by the read-only
   `mobile-agent-testers:setup` plugin skill).
-- Wiring a custom LLM provider — Strata, OpenRouter, DeepSeek, Kimi, GLM, MiniMax, Qwen,
+- Wiring a custom LLM provider — self-hosted, OpenRouter, DeepSeek, Kimi, GLM, MiniMax, Qwen,
   or any Anthropic-compatible endpoint — in place of the Claude secrets.
 - A run failed or finished empty and you need to know whether it's inputs, the account,
   or the model.
