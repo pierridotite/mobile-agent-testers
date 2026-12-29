@@ -60,14 +60,14 @@ runner points Claude Code at that URL and forces every model slot (including bac
      | gh secret set LLM_API_KEY
    ```
 2. **Probe the endpoint** — Anthropic Messages format (`/v1/messages`) AND image input.
-   Endpoint table (Strata, OpenRouter, DeepSeek, Kimi, GLM, MiniMax, Qwen) and Strata
-   specifics: `references/providers.md`. Testers screenshot every step, so an endpoint that
-   silently drops images is useless.
+   Endpoint table (self-hosted, OpenRouter, DeepSeek, Kimi, GLM, MiniMax, Qwen) and
+   self-hosted-gateway specifics: `references/providers.md`. Testers screenshot every step, so an
+   endpoint that silently drops images is useless.
    Stage the auth header in a file (never inline the key on a command line) and send a
    1x1 PNG with a one-word question; expect 200 and a color reference in the reply or
    thinking block:
    ```bash
-   KEY_ENV=STRATA_API_KEY   # the .env var holding the provider key
+   KEY_ENV=YOUR_PROVIDER_KEY_ENV   # the .env var holding the provider key
    HDRF="$TMPDIR/probe.hdr"; printf 'x-api-key: %s\n' "$(grep "^$KEY_ENV=" "$HERMES_HOME/.env" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '\r')" > "$HDRF"
    IMG=$(python -c "import base64;print(base64.b64encode(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')).decode())")
    curl -s -m 40 -X POST <base_url>/v1/messages \
@@ -136,8 +136,8 @@ gh workflow run agent-testers.yml -f llm_base_url=<base_url> -f model=<model> \
   world-readable.
 - **`MAX_BUDGET_USD` is a repo ACTION VARIABLE**, set via the REST API
   `PUT /repos/<o>/<r>/actions/variables/MAX_BUDGET_USD` — it 404s without Actions-variables write
-  scope. With no cap, a single persona is still fine (observed 47 turns / $0.64 on qwen4); only a
-  20-persona batch needs the cap set.
+  scope. With no cap, a single persona is still fine (observed 47 turns / $0.64 on a self-hosted
+  model); only a 20-persona batch needs the cap set.
 - **Two apps = two separate runs** (one `app_dir` per run). Launch both; they queue and the free
   ubuntu runner runs them one at a time (second stays `queued/` with zero jobs until the first
   finishes). `gh run cancel <id>` a stale one (a completed run can't be cancelled — "Cannot
