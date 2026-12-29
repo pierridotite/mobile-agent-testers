@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mobile-agent-testers",
+  "version": "0.3.1",
+  "description": "Set up and run parallel AI testers for an iOS/Android app (Flutter, React Native, Expo, native, KMP, Capacitor, MAUI) - one agent per iOS Simulator or Android emulator, each with a persona and a different device, on GitHub Actions, with encrypted reports. Hermes port of pierridotite's Claude Code plugin.",
+  "author": {
+    "name": "Pierre Raffalli",
+    "url": "https://github.com/pierridotite"
+  },
+  "homepage": "https://github.com/pierridotite/mobile-agent-testers",
+  "repository": "https://github.com/pierridotite/mobile-agent-testers",
+  "license": "MIT",
+  "keywords": ["mobile", "testing", "ios", "android", "qa", "agents", "github-actions"],
+  "extensions": {
+    "com.nousresearch.hermes": {
+      "upstream": "https://github.com/pierridotite/mobile-agent-testers/tree/main/plugins/mobile-agent-testers",
+      "upstream_version": "0.3.1",
+      "notes": "Ported from the Claude Code plugin. The tester agents themselves run on GitHub Actions; Hermes only orchestrates setup, personas, briefs, runs, collect and triage via gh/git."
+    }
+  }
+}
