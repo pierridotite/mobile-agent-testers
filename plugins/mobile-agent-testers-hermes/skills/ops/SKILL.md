@@ -54,10 +54,15 @@ Any Anthropic-compatible endpoint: set the `LLM_API_KEY` secret, then run with
 runner points Claude Code at that URL and forces every model slot (including background
 "haiku" calls) to `model`; the key never appears in logs.
 
-1. **Set the key without displaying it** (pipe, don't echo):
+1. **Set the key without displaying it.** The user does this in their own
+   terminal — the agent never reads the key (same rule as every other
+   credential):
    ```bash
-   grep '^<KEY_ENV>=' "$HERMES_HOME/.env" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '\r' \
-     | gh secret set LLM_API_KEY
+   # from the file holding it, without ever printing it
+   grep '^YOUR_PROVIDER_KEY_ENV=' ~/.your-provider/.env | head -1 \
+     | cut -d= -f2- | tr -d '"'" | tr -d '\r' | gh secret set LLM_API_KEY
+   # or, simplest, let gh prompt:
+   gh secret set LLM_API_KEY      # reads the value from stdin
    ```
 2. **Probe the endpoint** — Anthropic Messages format (`/v1/messages`) AND image input.
    Endpoint table (self-hosted, OpenRouter, DeepSeek, Kimi, GLM, MiniMax, Qwen) and
@@ -67,8 +72,8 @@ runner points Claude Code at that URL and forces every model slot (including bac
    1x1 PNG with a one-word question; expect 200 and a color reference in the reply or
    thinking block:
    ```bash
-   KEY_ENV=YOUR_PROVIDER_KEY_ENV   # the .env var holding the provider key
-   HDRF="$TMPDIR/probe.hdr"; printf 'x-api-key: %s\n' "$(grep "^$KEY_ENV=" "$HERMES_HOME/.env" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '\r')" > "$HDRF"
+   # the user exports the key into their shell once, e.g. read -rs KEY
+   HDRF="$TMPDIR/probe.hdr"; printf 'x-api-key: %s\n' "$KEY" > "$HDRF"
    IMG=$(python -c "import base64;print(base64.b64encode(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')).decode())")
    curl -s -m 40 -X POST <base_url>/v1/messages \
      -H "x-api-key: $(cat "$HDRF" | cut -d' ' -f2-)" -H "anthropic-version: 2023-06-01" \
@@ -137,7 +142,7 @@ gh workflow run agent-testers.yml -f llm_base_url=<base_url> -f model=<model> \
 - **`MAX_BUDGET_USD` is a repo ACTION VARIABLE**, set via the REST API
   `PUT /repos/<o>/<r>/actions/variables/MAX_BUDGET_USD` — it 404s without Actions-variables write
   scope. With no cap, a single persona is still fine (observed 47 turns / $0.64 on a self-hosted
-  model); only a 20-persona batch needs the cap set.
+  model); only a full-persona batch (20 mobile / 24 with web) needs the cap set.
 - **Two apps = two separate runs** (one `app_dir` per run). Launch both; they queue and the free
   ubuntu runner runs them one at a time (second stays `queued/` with zero jobs until the first
   finishes). `gh run cancel <id>` a stale one (a completed run can't be cancelled — "Cannot

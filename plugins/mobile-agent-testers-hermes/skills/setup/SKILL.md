@@ -83,15 +83,15 @@ For a native iOS project with several schemes, set the repo variable:
 
 ## 4. Personas and brief
 
-`${PLUGIN_ROOT}/personas.json` is a read-only copy of the template's persona
-set (20: 10 Android, 10 iOS) — use it as the starting reference, but the
-testers repo's own `personas.json` is the one the workflow runs.
+`personas.json` (next to this skill's plugin root) is a read-only reference
+copy of the template's persona set — 24 personas: 10 Android, 10 iOS, 4 web.
+Start from it, but the testers repo's own `personas.json` is the one the
+workflow runs.
 
-personas.json ships 20 personas (10 Android, 10 iOS) that cover what breaks
-layouts: small phones and tablets, Android 10 to 15, text from small to
-Android's 200% and iOS's largest accessibility size, dark mode, 14 languages
-including Arabic (right to left), Hindi, Japanese and Chinese, and someone who
-refuses permissions. Pick the ones that match the app's audience and markets,
+The set covers what breaks layouts: small phones and tablets, Android 10 to 15,
+text from small to Android's 200% and iOS's largest accessibility size, dark
+mode, 14 languages including Arabic (right to left), Hindi, Japanese and
+Chinese, and someone who refuses permissions. Pick the ones that match the app's audience and markets,
 adapt their goals to the app (no "create an account" if it has none), and add
 personas for languages the app ships that are missing. Each persona has a
 profile, a goal, a locale, a GPS position and a device.
@@ -111,8 +111,9 @@ production stats.
 gh workflow run agent-testers.yml -f android_personas=a,b -f ios_personas=c,d -f app_id=com.example.app
 ```
 
-`-f android_personas=all -f ios_personas=all` runs the 20 personas (10 iOS
-jobs run 5 at a time on the Free plan), and `none` skips a platform.
+`-f android_personas=all -f ios_personas=all` runs the 20 mobile personas (10
+iOS jobs run 5 at a time on the Free plan); the 4 web personas are selected the
+same way, and `none` skips a platform.
 
 When the run ends, the user decrypts the results in their own terminal (the
 private key stays with them):
