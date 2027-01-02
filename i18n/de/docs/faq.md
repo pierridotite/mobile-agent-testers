@@ -16,7 +16,7 @@ Jeder Agent erkundet 1 bis 18 Minuten. AnkiDroids 10 Android-Agenten brauchten u
 
 ## Brauche ich einen Mac?
 
-Nein. Alles läuft auf den Runnern von GitHub: Linux für Android, macOS für iOS. Du brauchst die `gh`-CLI und ein Claude-Abonnement oder einen API-Key, und `./setup.sh` (`.\\setup.ps1` unter Windows) erledigt den Rest.
+Nein. Alles läuft auf den Runnern von GitHub: Linux für Android, macOS für iOS. Du brauchst die `gh`-CLI und ein Claude-Abonnement oder einen API-Key, und `./setup.sh` (`.\setup.ps1` unter Windows) erledigt den Rest.
 
 ## Werden zwei Läufe dasselbe Ergebnis liefern?
 
@@ -32,9 +32,9 @@ Ja. Führe den Workflow aus einem privaten Repo aus, mit einem Nur-Lese-`SOURCE_
 
 ## Kann ich eigene Personas machen?
 
-Ja. Eine Persona sind ein paar Zeilen in [personas.json](../../../personas.json): Gerät, OS-Version, Sprache, Textgröße, Dunkelmodus, Standort, wer sie sind und was sie zu tun versuchen. Optionale Einstellungen in `device`: `\"increase_contrast\": true` (Increase Contrast auf iOS, High-Contrast-Text auf Android), `\"reduce_motion\": true` (iOS und Web: Android-Emulatoren laufen bereits mit ausgeschalteten Animationen), `\"color_filter\"` (`\"protanopia\"`, `\"deuteranopia\"` oder `\"tritanopia\"`, angewandt auf Screenshots unter Android, iOS und Web) und `\"network\"` (`\"slow\"` oder `\"flaky\"`, nur Android-Emulator).
+Ja. Eine Persona sind ein paar Zeilen in [personas.json](../../../personas.json): Gerät, OS-Version, Sprache, Textgröße, Dunkelmodus, Standort, wer sie sind und was sie zu tun versuchen. Optionale Einstellungen in `device`: `"increase_contrast": true` (Increase Contrast auf iOS, High-Contrast-Text auf Android), `"reduce_motion": true` (iOS und Web: Android-Emulatoren laufen bereits mit ausgeschalteten Animationen), `"color_filter"` (`"protanopia"`, `"deuteranopia"` oder `"tritanopia"`, angewandt auf Screenshots unter Android, iOS und Web) und `"network"` (`"slow"` oder `"flaky"`, nur Android-Emulator).
 
-## Was läuft falsch?
+## Was macht es falsch?
 
 Manchmal wird ein Bildschirm falsch gelesen: 3 von LocalSends 20 Agenten hielten die englische Tastatur des Simulators für einen Teil der App. Ein paar Minuten pro Agent decken die Hauptwege ab, nicht jede Ecke einer großen App. Jeder Fund kommt mit nummerierten Screenshots, prüfe sie also, bevor du etwas meldest.
 
@@ -53,7 +53,7 @@ Manchmal wird ein Bildschirm falsch gelesen: 3 von LocalSends 20 Agenten hielten
 - **Barrierefreiheits-Check** auf jedem Bildschirm: Bedienelemente ohne Namen und Touch-Ziele unter 48 dp (Android) oder 44 pt (iOS), die der Agent am Screenshot bestätigt.
 - **Verschlüsselte Ergebnisse**: Logs öffentlicher Repos sind öffentlich, also wird alles mit deinem Key verschlüsselt.
 - **Analytics blockiert** innerhalb der Smartphones, damit Tests deine echten Statistiken nie berühren.
-- **Eine Zusammenfassung** auf deinem Rechner. Mit `SUMMARY_GROUPING=1` gruppiert Claude die Berichte, die denselben Bug beschreiben (ein Aufruf über deinen Claude-Login), sodass du siehst, wie viele Personas auf jeden gestoßen sind und welche Personas welche Art von Problem fanden. Mit gesetztem `SUMMARY_WEBHOOK_URL` geht eine Kurzfassung zusätzlich an deinen Slack- oder Discord-Webhook, nur von deinem Rechner aus.
+- **Eine Zusammenfassung** auf deinem Rechner. Berichte, die dasselbe sagen, werden ohne Modell zusammengeführt, und jedes Problem zeigt, was es belegt ([docs/triage.md](../../../docs/triage.md)). Mit `SUMMARY_GROUPING=1` gruppiert Claude die Berichte, die denselben Bug beschreiben (ein Aufruf über deinen Claude-Login), sodass du siehst, wie viele Personas auf jeden gestoßen sind und welche Personas welche Art von Problem fanden. Mit gesetztem `SUMMARY_WEBHOOK_URL` geht eine Kurzfassung zusätzlich an deinen Slack- oder Discord-Webhook, nur von deinem Rechner aus.
 - **Entwürfe für Issues** auf deinem Rechner: `python3 scripts/draft_issues.py runs/<id>` zeigt ein GitHub-Issue pro Fund aus `SUMMARY.md` als Vorschau, und `--create --repo OWNER/REPO` öffnet die von dir bestätigten mit `gh`.
 - **Tests** bei jedem Push, offline und ohne Smartphone: Barrierefreiheits-Check, Persona-Matrix, Zusammenfassung, verschlüsselte Ergebnisse ([tests/](../../../tests/)).
 

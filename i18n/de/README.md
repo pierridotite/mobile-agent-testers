@@ -28,15 +28,9 @@
 
 </div>
 
-<p align="center"><a href="../../assets/launch-video.mp4"><img src="../../assets/launch-video.gif" alt="Launch-Video, 26 Sekunden. Zuerst echte Bildschirmaufnahmen von 20 KI-Testern, die LocalSend gleichzeitig nutzen: 10 Android-Emulatoren und 10 iOS-Simulatoren in 14 Sprachen, jedes Smartphone zeigt, wie viele Probleme es gemeldet hat, insgesamt 103. Dann die Karte der Demo-App im Dashboard: jeder Bildschirm, eine farbige Spur pro Tester, ein Bug, der zu einem Test wird, und ein Pfad, der ohne Modell abgespielt wird. Öffnet das Video mit Ton." width="100%"></a><br>
-<sub>Die Smartphones sind echte Bildschirmaufnahmen des LocalSend-Laufs; die Karte ist das Dashboard auf der <a href="../../demo-app/">Demo-App</a>. <a href="../../assets/launch-video.mp4">Video mit Ton (MP4)</a> · <a href="../../assets/localsend-20.mp4">Die 20 Smartphones, vollständige Aufnahme</a> · <a href="../../docs/runs/localsend-20.md">Der Lauf, Gerät für Gerät</a></sub></p>
+<p align="center"><a href="../../assets/launch-video.mp4"><img src="../../assets/launch-video.gif" alt="Launch-Video, 26 Sekunden. Zuerst echte Bildschirmaufnahmen von 20 KI-Testern, die LocalSend gleichzeitig nutzen: 10 Android-Emulatoren und 10 iOS-Simulatoren in 14 Sprachen, jedes Smartphone zeigt, wie viele Probleme es gemeldet hat, insgesamt 103. Dann die Karte der Demo-App im Dashboard: jeder Bildschirm, eine farbige Spur pro Tester, ein Bug, der zu einem Test wird, und ein Pfad, der ohne Modell abgespielt wird. Öffnet das Video mit Ton." width="100%"></a></p>
 
-**Kurz gesagt.** Keine Testskripte zum Schreiben. Jeder Tester ist ein Claude-Code-Agent mit eigenem iOS
-Simulator oder Android-Emulator auf GitHub Actions. Er spielt eine Persona (iPhone SE
-auf Schwedisch mit größter Schriftgröße, Pixel 7 bei 200 %, iPad auf Deutsch, Arabisch
-von rechts nach links ...), benutzt deine App wie ein neuer Nutzer (oder arbeitet das Feature
-durch, auf das du ihn hinweist) und schreibt einen Fehlerbericht mit Screenshots. Flutter,
-React Native, Expo, natives Kotlin und Swift, Kotlin Multiplatform, Capacitor und .NET MAUI.
+**Kurz gesagt.** Jeder Tester ist ein Claude-Code-Agent mit eigenem Android-Emulator oder iOS-Simulator auf GitHub Actions. Er spielt eine Persona (iPhone SE auf Schwedisch mit größter Schriftgröße, Pixel 7 bei 200 %, iPad auf Deutsch, Arabisch von rechts nach links ...), benutzt deine App wie ein neuer Nutzer oder arbeitet das Feature durch, auf das du ihn hinweist, und schreibt einen Fehlerbericht mit Screenshots. Er findet, was niemand zu testen gedacht hat. Flutter, React Native, Expo, natives Kotlin und Swift, Kotlin Multiplatform, Capacitor und .NET MAUI.
 
 **Was es nicht ist.** Kein Ersatz für die E2E-Tests von Zahlungen, Login oder Datenintegrität: Agentenläufe sind nicht deterministisch und ein Befund kann falsch sein, also lass sie nicht blockierend laufen. Keine Garantie für Abdeckung, kein Performance- oder Sicherheitstest deiner App und nicht wartungsfrei: Briefs und gespeicherte Traces folgen deiner App. [docs/scope.md](../../docs/scope.md)
 
@@ -134,9 +128,24 @@ Die Traces folgen Explore-Compile-Replay (ECR), meinem offenen Format, das den P
 <p align="center">
 <a href="https://doi.org/10.5281/zenodo.24565285"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/paper-button-dark.svg"><img src="../../assets/paper-button-light.svg" alt="Read the ECR paper on Zenodo" width="250" height="40"></picture></a>
 <a href="https://github.com/pierridotite/explore-compile-replay"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/ecr-repo-button-dark.svg"><img src="../../assets/ecr-repo-button-light.svg" alt="Open the ECR repository on GitHub" width="250" height="40"></picture></a>
-<br>
-<sub><a href="https://github.com/pierridotite/explore-compile-replay#paper">Zitieren (BibTeX)</a></sub>
 </p>
+
+<details>
+<summary>Paper zitieren (BibTeX)</summary>
+
+```bibtex
+@misc{raffalli2026ecr,
+  title     = {Explore, Compile, Replay: Turning Persona-Driven Agent Explorations into Deterministic Tests},
+  author    = {Raffalli, Pierre},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24565285},
+  url       = {https://doi.org/10.5281/zenodo.24565285},
+  note      = {Preprint}
+}
+```
+
+</details>
 
 ## Echte Läufe
 
