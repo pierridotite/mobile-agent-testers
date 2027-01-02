@@ -98,6 +98,31 @@ def parse_grouped_reports(lines):
     return grouped
 
 
+def _parse_triage_evidence(value):
+    parts = [p.strip().lower() for p in value.split(",") if p.strip()]
+    if not parts:
+        return None
+    replayed = "replayed" in parts[1:]
+    base_parts = [p for p in parts if p != "replayed"]
+    if len(base_parts) == 1 and base_parts[0] in triage.EVIDENCE:
+        return base_parts[0], replayed
+    return None
+
+
+def _merge_evidence(current, incoming):
+    if not incoming:
+        return current
+    if not current:
+        return incoming
+    cur, inc = _parse_triage_evidence(current), _parse_triage_evidence(incoming)
+    if cur and inc:
+        strongest = min((cur[0], inc[0]), key=triage.EVIDENCE.index)
+        return f"{strongest}, replayed" if (cur[1] or inc[1]) else strongest
+    if cur == ("none", False):
+        return incoming
+    return current
+
+
 def parse_summary(text):
     """Extracts distinct findings from the issues table of a SUMMARY.md document."""
     lines = text.splitlines()
@@ -133,6 +158,7 @@ def parse_summary(text):
                     item["screens"] = dedupe(item["screens"] + screens)
                     if issue_class and not item["class"]:
                         item["class"] = issue_class
+                    item["evidence"] = _merge_evidence(item["evidence"], evidence)
                 else:
                     item = {"severity": severity, "title": title, "personas": personas, "screens": screens,
                             "class": issue_class, "evidence": evidence, "reports": list(grouped_reports.get(key, []))}
