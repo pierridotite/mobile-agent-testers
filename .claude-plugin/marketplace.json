@@ -7,11 +7,6 @@
       "name": "mobile-agent-testers",
       "source": "./plugins/mobile-agent-testers",
       "description": "Set up and run parallel AI testers (one Claude Code agent per phone, with personas) for an iOS/Android app"
-    },
-    {
-      "name": "mobile-agent-testers-hermes",
-      "source": "./plugins/mobile-agent-testers-hermes",
-      "description": "Hermes port: set up and run parallel AI testers (one agent per phone, with personas) for an iOS/Android app, orchestrated by Hermes via gh/git"
     }
   ]
 }
