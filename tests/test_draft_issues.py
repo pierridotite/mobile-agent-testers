@@ -236,6 +236,42 @@ class ParsingAndEdgeCases(unittest.TestCase):
         self.assertEqual((parsed[0]["severity"], parsed[0]["personas"], parsed[0]["screens"]),
                          ("major", ["anna", "noah"], ["Home", "Settings"]))
 
+    def test_duplicate_titles_merge_evidence_and_keep_strongest_triage_proof(self):
+        md = (
+            "# Agent test summary\n\n"
+            "| Severity | Issue | Personas | Screen | Class | Evidence |\n"
+            "|---|---|---|---|---|---|\n"
+            "| minor | Crash on save | 1 (anna) | Editor | | |\n"
+            "| major | crash on save | 1 (noah) | Editor | crash | HTTP 500 on POST /save |\n"
+            "| minor | Button clipped | 1 (anna) | Home | layout | none |\n"
+            "| minor | button clipped | 1 (noah) | Home | layout | screenshot |\n"
+            "| minor | button clipped | 1 (kenji) | Home | layout | measured, replayed |\n"
+            "| major | Freeze on launch | 1 (anna) | Launch | crash | crash |\n"
+            "| minor | freeze on launch | 1 (noah) | Launch | crash | screenshot, replayed |\n"
+            "| minor | Label missing | 1 (anna) | Home | a11y | custom evidence |\n"
+            "| minor | label missing | 1 (noah) | Home | a11y | |\n"
+            "| minor | Audio glitches | 1 (anna) | Player | other | none |\n"
+            "| minor | audio glitches | 1 (noah) | Player | other | logcat stacktrace |\n"
+        )
+        parsed = {item["title"]: item for item in draft_issues.parse_summary(md)}
+        self.assertEqual(parsed["Crash on save"]["evidence"], "HTTP 500 on POST /save")
+        self.assertEqual(parsed["Button clipped"]["evidence"], "measured, replayed")
+        self.assertEqual(parsed["Freeze on launch"]["evidence"], "crash, replayed")
+        self.assertEqual(parsed["Label missing"]["evidence"], "custom evidence")
+        self.assertEqual(parsed["Audio glitches"]["evidence"], "logcat stacktrace")
+        draft = draft_issues.build_draft(parsed["Crash on save"], {}, {})
+        self.assertIn("**Evidence:** HTTP 500 on POST /save", draft["body"])
+
+        five_col = (
+            "| Severity | Issue | Personas | Screen | Evidence |\n"
+            "|---|---|---|---|---|\n"
+            "| minor | Timeout on sync | 1 (anna) | Sync | |\n"
+            "| major | timeout on sync | 1 (noah) | Sync | HTTP 504 on /sync |\n"
+        )
+        five_parsed = draft_issues.parse_summary(five_col)
+        self.assertEqual(len(five_parsed), 1)
+        self.assertEqual(five_parsed[0]["evidence"], "HTTP 504 on /sync")
+
     def test_walkthrough_summary_ignores_non_issue_tables(self):
         with tempfile.TemporaryDirectory() as d:
             write_run(d, {
